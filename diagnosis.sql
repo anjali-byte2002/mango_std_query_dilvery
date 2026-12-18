@@ -2,7 +2,11 @@
 -- DIAGNOSIS standardization - final logic for DE hand-off
 -- Source : BRONZE.RGD_UDM_SILVER.DIAGNOSIS  (swap for kinsula_leq.diagnosis etc. as needed)
 -- Lookups: UDM.SEMANTICS.ICD10CM_WITH_PARENT, ICD10_FIXED, ICD9CM_LOOKUP, ICD9_FIXED
--- Output : DIAG_CODE_STD, DIAG_CODING_SYSTEM_STD, DIAG_DESC_STD, PRIMARY_DIAGNOSIS_FLAG_STD
+-- Output : only columns present in MANGO_SCIENCES.MANGO_DELIVERY_GOLD_AD_MCI.DIAGNOSIS
+--          (NDID, ENCOUNTERID, ENC_DATE, DIAG_DATE, DIAG_CODE, DIAG_CODING_SYSTEM,
+--           DIAG_DESC, PRIMARY_DIAGNOSIS_FLAG); std values are written under the gold names.
+--          EHR_SOURCE_NAME is read as input only (needed for the primary-flag rule).
+--          Gold ID is a surrogate key with no source equivalent, so it is not produced.
 --
 -- Fixes vs. previous queries
 --  1. E/V codes found in BOTH ICD-9 and ICD-10 are resolved in a single pass
@@ -48,8 +52,14 @@ icd9 AS (
 
 src AS (
     SELECT
-        -- drop previously computed std columns; they are re-derived below
-        d.* EXCLUDE (diag_coding_system_std, diag_desc_std, primary_diagnosis_flag_std),
+        d.ndid,
+        d.eid,
+        d.enc_date,
+        d.diag_date,
+        d.diag_code,
+        d.diag_coding_system,
+        d.primary_diagnosis_flag,
+        d.ehr_source_name,                          -- input only
         UPPER(TRIM(d.diag_code))                    AS code_raw,   -- keeps dot, used for format routing
         NULLIF(UPPER(REPLACE(TRIM(d.diag_code), '.', '')), '') AS code_key,
         CASE
@@ -86,15 +96,17 @@ matched AS (
 )
 
 SELECT
-    m.* EXCLUDE (code_raw, code_key, src_sys_hint, icd10_desc, icd9_desc,
-                 diag_coding_system_std),
-    m.code_key                                   AS diag_code_std,
-    m.diag_coding_system_std,
+    m.ndid,
+    m.eid                                        AS encounterid,
+    m.enc_date,
+    m.diag_date,
+    m.code_key                                   AS diag_code,
+    m.diag_coding_system_std                     AS diag_coding_system,
     CASE m.diag_coding_system_std
         WHEN 'ICD-10' THEN m.icd10_desc
         WHEN 'ICD-9'  THEN m.icd9_desc
         WHEN 'NS'     THEN 'NS'
-    END                                          AS diag_desc_std,
+    END                                          AS diag_desc,
     CASE
         -- eCW: PrimaryCode tinyint 1/0
         WHEN LOWER(m.ehr_source_name) = 'ecw' AND TRIM(m.primary_diagnosis_flag) = '1' THEN 'Y'
@@ -114,5 +126,5 @@ SELECT
         WHEN UPPER(TRIM(m.primary_diagnosis_flag)) = 'N' THEN 'N'
         WHEN NULLIF(TRIM(m.primary_diagnosis_flag), '') IS NULL THEN NULL
         ELSE 'NS'
-    END                                          AS primary_diagnosis_flag_std
+    END                                          AS primary_diagnosis_flag
 FROM matched m;
